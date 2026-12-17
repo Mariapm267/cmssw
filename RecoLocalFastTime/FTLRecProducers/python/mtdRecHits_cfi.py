@@ -47,5 +47,7 @@ etlRecHitsSoA = cms.EDProducer('etlrechit::ETLRecHitSoAProducer@alpaka',
     timeCorr_p0 = cms.double(0.967683), # 0.974683 - 0.007, ad hoc correction for bias from global delay removal
     timeCorr_p1 = cms.double(-0.237274),
     timeCorr_p2 = cms.double(0.021455),
-    timeCorr_p3 = cms.double(-0.000727429)
+    timeCorr_p3 = cms.double(-0.000727429),
+    calibrationConstant = cms.double(0.085), # MeV/MIP, energy = tot * calibrationConstant (used by mtdClusters)
 )
+phase2_etlV4.toModify(etlRecHitsSoA, calibrationConstant = 0.015)

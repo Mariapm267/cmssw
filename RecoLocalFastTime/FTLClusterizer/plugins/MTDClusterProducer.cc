@@ -3,15 +3,12 @@
 //---------------------------------------------------------------------------
 //! \class MTDClusterProducer
 //!
-//! \brief EDProducer to cluster FTLRecHits into FTLClusters.
+//! \brief EDProducer to cluster BTLRecHits / ETLRecHits into FTLClusters.
 //!
 //---------------------------------------------------------------------------
 // Our own stuff
 #include "RecoLocalFastTime/FTLClusterizer/interface/MTDThresholdClusterizer.h"
 #include "RecoLocalFastTime/FTLClusterizer/interface/MTDClusterizerBase.h"
-
-// Data Formats
-#include "DataFormats/FTLRecHit/interface/FTLRecHit.h"
 
 // STL
 #include <vector>
@@ -22,7 +19,7 @@
 // MessageLogger
 #include "FWCore/MessageLogger/interface/MessageLogger.h"
 #include "DataFormats/FTLRecHit/interface/FTLClusterCollections.h"
-#include "DataFormats/FTLRecHit/interface/FTLRecHitCollections.h"
+#include "DataFormats/FTLRecHit/interface/MTDRecHitCollections.h"
 #include "Geometry/Records/interface/MTDDigiGeometryRecord.h"
 #include "Geometry/Records/interface/MTDTopologyRcd.h"
 #include "Geometry/CommonTopologies/interface/Topology.h"
@@ -53,8 +50,8 @@ public:
   void run(const T& input, FTLClusterCollection& output);
 
 private:
-  const edm::EDGetTokenT<FTLRecHitCollection> btlHits_;
-  const edm::EDGetTokenT<FTLRecHitCollection> etlHits_;
+  edm::EDGetTokenT<BTLRecHitCollection> btlHits_;
+  edm::EDGetTokenT<ETLRecHitCollection> etlHits_;
 
   const std::string ftlbInstance_;  // instance name of barrel clusters
   const std::string ftleInstance_;  // instance name of endcap clusters
@@ -72,8 +69,8 @@ private:
 //!  Constructor: set the ParameterSet and defer all thinking to setupClusterizer().
 //---------------------------------------------------------------------------
 MTDClusterProducer::MTDClusterProducer(edm::ParameterSet const& conf)
-    : btlHits_(consumes<FTLRecHitCollection>(conf.getParameter<edm::InputTag>("srcBarrel"))),
-      etlHits_(consumes<FTLRecHitCollection>(conf.getParameter<edm::InputTag>("srcEndcap"))),
+    : btlHits_(consumes<BTLRecHitCollection>(conf.getParameter<edm::InputTag>("srcBarrel"))),
+      etlHits_(consumes<ETLRecHitCollection>(conf.getParameter<edm::InputTag>("srcEndcap"))),
       ftlbInstance_(conf.getParameter<std::string>("BarrelClusterName")),
       ftleInstance_(conf.getParameter<std::string>("EndcapClusterName")),
       clusterMode_(conf.getParameter<std::string>("ClusterMode")) {
@@ -99,8 +96,9 @@ MTDClusterProducer::MTDClusterProducer(edm::ParameterSet const& conf)
 // Configuration descriptions
 void MTDClusterProducer::fillDescriptions(edm::ConfigurationDescriptions& descriptions) {
   edm::ParameterSetDescription desc;
-  desc.add<edm::InputTag>("srcBarrel", edm::InputTag("mtdRecHits:FTLBarrel"));
-  desc.add<edm::InputTag>("srcEndcap", edm::InputTag("mtdRecHits:FTLEndcap"));
+  // RecHits converted from the SoA ones (modules btlRecHitsAoS / etlRecHitsAoS, instances btlRecHits / etlRecHits)
+  desc.add<edm::InputTag>("srcBarrel", edm::InputTag("btlRecHitsAoS:btlRecHits"));
+  desc.add<edm::InputTag>("srcEndcap", edm::InputTag("etlRecHitsAoS:etlRecHits"));
   desc.add<std::string>("BarrelClusterName", "FTLBarrel");
   desc.add<std::string>("EndcapClusterName", "FTLEndcap");
   desc.add<std::string>("ClusterMode", "MTDThresholdClusterizer");
@@ -112,11 +110,7 @@ void MTDClusterProducer::fillDescriptions(edm::ConfigurationDescriptions& descri
 //! The "Event" entrypoint: gets called by framework for every event
 //---------------------------------------------------------------------------
 void MTDClusterProducer::produce(edm::Event& e, const edm::EventSetup& es) {
-  // Step A.1: get input data
-  edm::Handle<FTLRecHitCollection> inputBarrel;
-  edm::Handle<FTLRecHitCollection> inputEndcap;
-  e.getByToken(btlHits_, inputBarrel);
-  e.getByToken(etlHits_, inputEndcap);
+  // Step A.1: get input data (done below, once the output collections exist)
 
   // Step A.2: get event setup
   auto geom = es.getTransientHandle(mtdgeoToken_);
@@ -129,14 +123,19 @@ void MTDClusterProducer::produce(edm::Event& e, const edm::EventSetup& es) {
   auto outputBarrel = std::make_unique<FTLClusterCollection>();
   auto outputEndcap = std::make_unique<FTLClusterCollection>();
 
+  edm::Handle<BTLRecHitCollection> inputBarrel;
+  edm::Handle<ETLRecHitCollection> inputEndcap;
+  e.getByToken(btlHits_, inputBarrel);
+  e.getByToken(etlHits_, inputEndcap);
+
   if (inputBarrel.isValid())
     run(*inputBarrel, *outputBarrel);
   else
-    edm::LogWarning("MTDReco") << "MTDClusterProducer:: Missing Barrel Digis";
+    edm::LogWarning("MTDReco") << "MTDClusterProducer:: Missing Barrel RecHits";
   if (inputEndcap.isValid())
     run(*inputEndcap, *outputEndcap);
   else
-    edm::LogWarning("MTDReco") << "MTDClusterProducer:: Missing Endcap Digis";
+    edm::LogWarning("MTDReco") << "MTDClusterProducer:: Missing Endcap RecHits";
 
   e.put(std::move(outputBarrel), ftlbInstance_);
   e.put(std::move(outputEndcap), ftleInstance_);

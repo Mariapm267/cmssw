@@ -4,7 +4,8 @@
 #include "DataFormats/Common/interface/DetSetVector.h"
 #include "DataFormats/Common/interface/DetSetVectorNew.h"
 
-#include "DataFormats/FTLRecHit/interface/FTLRecHitCollections.h"
+#include "DataFormats/DetId/interface/DetId.h"
+#include "DataFormats/FTLRecHit/interface/MTDRecHitCollections.h"
 #include "DataFormats/FTLRecHit/interface/FTLClusterCollections.h"
 
 #include "Geometry/MTDGeometryBuilder/interface/MTDGeometry.h"
@@ -18,14 +19,30 @@
  */
 class MTDClusterizerBase {
 public:
-  typedef FTLRecHitCollection::const_iterator RecHitIterator;
+  // Common description of a BTLRecHit and a ETLRecHit to feed the clusterizer.
+  struct ClusterizerHit {
+    DetId id;
+    int row;
+    int column;
+    float energy;  // BTL: [MeV]. ETL: time over threshold [ns] * constant
+    float time;
+    float timeError;
+    float position;
+    float positionError;
+  };
+
+  typedef std::vector<ClusterizerHit>::const_iterator RecHitIterator;
   typedef FTLClusterCollection::const_iterator ClusterIterator;
 
   // Virtual destructor, this is a base class.
   virtual ~MTDClusterizerBase() {}
 
-  // Build clusters
-  virtual void clusterize(const FTLRecHitCollection& input,
+  // Build clusters from the BTL / ETL RecHits (BTLRecHit / ETLRecHit, converted from the SoA RecHits)
+  virtual void clusterize(const BTLRecHitCollection& input,
+                          const MTDGeometry* geom,
+                          const MTDTopology* topo,
+                          FTLClusterCollection& output) = 0;
+  virtual void clusterize(const ETLRecHitCollection& input,
                           const MTDGeometry* geom,
                           const MTDTopology* topo,
                           FTLClusterCollection& output) = 0;

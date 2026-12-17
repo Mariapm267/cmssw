@@ -30,7 +30,7 @@
 //! useCache has been set.
 //-----------------------------------------------------------------------
 
-// Base class, defines FTLRecHit and FLTCluster.  The latter includes
+// Base class, defines ClusterizerHit and FLTCluster.  The latter includes
 // FTLHit, FTLHitPos and Shift as inner classes.
 //
 #include "RecoLocalFastTime/FTLClusterizer/interface/MTDClusterizerBase.h"
@@ -54,7 +54,11 @@ public:
   ~MTDThresholdClusterizer() override;
 
   // Full I/O in DetSet
-  void clusterize(const FTLRecHitCollection& input,
+  void clusterize(const BTLRecHitCollection& input,
+                  const MTDGeometry* geom,
+                  const MTDTopology* topo,
+                  FTLClusterCollection& output) override;
+  void clusterize(const ETLRecHitCollection& input,
                   const MTDGeometry* geom,
                   const MTDTopology* topo,
                   FTLClusterCollection& output) override;
@@ -72,6 +76,9 @@ private:
   const float theTimeThreshold;      // Time compatibility between new hit and seed
   const float thePositionThreshold;  // Position threshold between new hit and seed
 
+  //! ETL energy = tot [ns] * this constant
+  const float theETLEnergyScale;
+
   //! Geometry-related information
   int theNumOfRows;
   int theNumOfCols;
@@ -83,6 +90,10 @@ private:
   bool bufferAlreadySet;     // status of the buffer array
 
   bool setup(const MTDGeometry* geometry, const MTDTopology* topo, const DetId& id);
+  void clusterizeHits(const std::vector<ClusterizerHit>& input,
+                      const MTDGeometry* geom,
+                      const MTDTopology* topo,
+                      FTLClusterCollection& output);
   void copy_to_buffer(RecHitIterator itr, const MTDGeometry* geom, const MTDTopology* topo);
   void clear_buffer(RecHitIterator itr);
   FTLCluster make_cluster(const FTLCluster::FTLHitPos& hit);

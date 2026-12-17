@@ -30,6 +30,7 @@ MTDThresholdClusterizer::MTDThresholdClusterizer(edm::ParameterSet const& conf)
       theClusterThreshold(conf.getParameter<double>("ClusterThreshold")),
       theTimeThreshold(conf.getParameter<double>("TimeThreshold")),
       thePositionThreshold(conf.getParameter<double>("PositionThreshold")),
+      theETLEnergyScale(conf.getParameter<double>("ETLEnergyScale")),
       theNumOfRows(0),
       theNumOfCols(0),
       theCurrentId(0),
@@ -45,6 +46,7 @@ void MTDThresholdClusterizer::fillPSetDescription(edm::ParameterSetDescription& 
   desc.add<double>("ClusterThreshold", 0.);
   desc.add<double>("TimeThreshold", 10.);
   desc.add<double>("PositionThreshold", -1.0);
+  desc.add<double>("ETLEnergyScale", 0.015);
 }
 
 //----------------------------------------------------------------------------
@@ -81,18 +83,61 @@ bool MTDThresholdClusterizer::setup(const MTDGeometry* geom, const MTDTopology* 
   return true;
 }
 //----------------------------------------------------------------------------
-//!  \brief Cluster hits.
-//!  This method operates on a matrix of hits
-//!  and finds the largest contiguous cluster around
-//!  each seed hit.
-//!  Input and output data stored in DetSet
+//!  \brief Cluster the BTL hits (BTLRecHit), converted from the SoA RecHits.
+//!
+//!  The hit is converted to ClusterizerHit: time = time1, position and position error from the hit.
+//!  The BTLRecHit energy is in GeV; it is converted to MeV, so that the cluster energy keeps the unit
+//!  of the old chain for the downstream code (merged clusters, validation).
+//!  In the module topology a BTL module is 1 row x 16 columns: the crystal index, stored as row in the
+//!  BTLRecHit, is the column, and the row is always 0.
 //----------------------------------------------------------------------------
-void MTDThresholdClusterizer::clusterize(const FTLRecHitCollection& input,
+void MTDThresholdClusterizer::clusterize(const BTLRecHitCollection& input,
                                          const MTDGeometry* geom,
                                          const MTDTopology* topo,
                                          FTLClusterCollection& output) {
-  FTLRecHitCollection::const_iterator begin = input.begin();
-  FTLRecHitCollection::const_iterator end = input.end();
+  std::vector<ClusterizerHit> hits;
+  hits.reserve(input.size());
+  for (const auto& hit : input) {
+    hits.push_back({hit.detId(),
+                    0,
+                    hit.row(),
+                    hit.energy() * 1000.f,  // GeV -> MeV
+                    hit.time1(),
+                    hit.time1_error(),
+                    hit.position(),
+                    hit.position_error()});
+  }
+  clusterizeHits(hits, geom, topo, output);
+}
+
+//----------------------------------------------------------------------------
+//!  \brief Cluster the ETL hits (ETLRecHit), converted from the SoA RecHits.
+//!
+//!  The ETLRecHit has no energy (not measured by the ETROC): the energy is the time over
+//!  threshold times a calibration constant (as in the old chain). The position is not used for the ETL.
+//----------------------------------------------------------------------------
+void MTDThresholdClusterizer::clusterize(const ETLRecHitCollection& input,
+                                         const MTDGeometry* geom,
+                                         const MTDTopology* topo,
+                                         FTLClusterCollection& output) {
+  std::vector<ClusterizerHit> hits;
+  hits.reserve(input.size());
+  for (const auto& hit : input) {
+    hits.push_back(
+        {hit.detId(), hit.row(), hit.column(), hit.tot() * theETLEnergyScale, hit.toa(), hit.toa_error(), -1.f, -1.f});
+  }
+  clusterizeHits(hits, geom, topo, output);
+}
+
+//----------------------------------------------------------------------------
+//!  \brief The clustering itself, on hits in the common description (ClusterizerHit).
+//----------------------------------------------------------------------------
+void MTDThresholdClusterizer::clusterizeHits(const std::vector<ClusterizerHit>& input,
+                                             const MTDGeometry* geom,
+                                             const MTDTopology* topo,
+                                             FTLClusterCollection& output) {
+  RecHitIterator begin = input.begin();
+  RecHitIterator end = input.end();
 
   // Do not bother for empty detectors
   if (begin == end) {
@@ -108,21 +153,21 @@ void MTDThresholdClusterizer::clusterize(const FTLRecHitCollection& input,
 
   unsigned index = 0;
   for (const auto& hit : input) {
-    MTDDetId mtdId = MTDDetId(hit.detid());
+    MTDDetId mtdId = MTDDetId(hit.id);
     if (mtdId.subDetector() != MTDDetId::FastTime) {
       throw cms::Exception("MTDThresholdClusterizer")
           << "MTDDetId: " << std::hex << mtdId.rawId() << " is invalid!" << std::dec << std::endl;
     }
 
     if (mtdId.mtdSubDetector() == MTDDetId::BTL) {
-      BTLDetId hitId(hit.detid());
+      BTLDetId hitId(hit.id);
       //for BTL topology gives different layout id
       DetId geoId = hitId.geographicalId(MTDTopologyMode::crysLayoutFromTopoMode(topo->getMTDTopologyMode()));
       geoIdToIdx.emplace(geoId, index);
       geoIds.emplace(geoId);
       ++index;
     } else if (mtdId.mtdSubDetector() == MTDDetId::ETL) {
-      ETLDetId hitId(hit.detid());
+      ETLDetId hitId(hit.id);
       DetId geoId = hitId.geographicalId();
       geoIdToIdx.emplace(geoId, index);
       geoIds.emplace(geoId);
@@ -186,27 +231,28 @@ void MTDThresholdClusterizer::clusterize(const FTLRecHitCollection& input,
 //!  during the cluster finding.  Erase them now.
 //!
 //----------------------------------------------------------------------------
-void MTDThresholdClusterizer::clear_buffer(RecHitIterator itr) { theBuffer.clear(itr->row(), itr->column()); }
+void MTDThresholdClusterizer::clear_buffer(RecHitIterator itr) { theBuffer.clear(itr->row, itr->column); }
 
 //----------------------------------------------------------------------------
-//! \brief Copy FTLRecHit into the buffer, identify seeds.
+//! \brief Copy the hit into the buffer, identify seeds.
 //----------------------------------------------------------------------------
 void MTDThresholdClusterizer::copy_to_buffer(RecHitIterator itr, const MTDGeometry* geom, const MTDTopology* topo) {
-  MTDDetId mtdId = MTDDetId(itr->detid());
-  int row = itr->row();
-  int col = itr->column();
+  MTDDetId mtdId = MTDDetId(itr->id);
+  int row = itr->row;
+  int col = itr->column;
   GeomDetEnumerators::Location subDet = GeomDetEnumerators::invalidLoc;
-  float energy = itr->energy();
-  float time = itr->time();
-  float timeError = itr->timeError();
-  float position = itr->position();
+  float energy = itr->energy;
+  float time = itr->time;
+  float timeError = itr->timeError;
+  float position = itr->position;
+  float positionError = itr->positionError;
   float xpos = 0.f;
   // position is the longitudinal offset that should be added into local x for bars in phi geometry
   LocalPoint local_point(0, 0, 0);
   LocalError local_error(0, 0, 0);
   if (mtdId.mtdSubDetector() == MTDDetId::BTL) {
     subDet = GeomDetEnumerators::barrel;
-    BTLDetId id = itr->id();
+    BTLDetId id = itr->id;
     DetId geoId = id.geographicalId(MTDTopologyMode::crysLayoutFromTopoMode(topo->getMTDTopologyMode()));
     const auto& det = geom->idToDet(geoId);
     const ProxyMTDTopology& topoproxy = static_cast<const ProxyMTDTopology&>(det->topology());
@@ -215,11 +261,11 @@ void MTDThresholdClusterizer::copy_to_buffer(RecHitIterator itr, const MTDGeomet
     LocalPoint lp_pixel(position, 0, 0);
     local_point = topol.pixelToModuleLocalPoint(lp_pixel, row, col);
     BTLRecHitsErrorEstimatorIM btlError(det, local_point);
-    local_error = btlError.localError();
+    local_error = (positionError > 0.f) ? btlError.localError(positionError) : btlError.localError();
     xpos = local_point.x();
   } else if (mtdId.mtdSubDetector() == MTDDetId::ETL) {
     subDet = GeomDetEnumerators::endcap;
-    ETLDetId id = itr->id();
+    ETLDetId id = itr->id;
     DetId geoId = id.geographicalId();
     const auto& det = geom->idToDet(geoId);
     const ProxyMTDTopology& topoproxy = static_cast<const ProxyMTDTopology&>(det->topology());

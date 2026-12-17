@@ -27,10 +27,12 @@ public:
           << "This is an object from Endcap. Only use it for the Barrel!" << std::endl;
     }
   }
-  LocalError localError() const {
+  LocalError localError() const { return localError(positionError()); }
+
+  LocalError localError(float hitPositionError) const {
     /// position error, refer to:
     /// https://indico.cern.ch/event/825902/contributions/3455359/attachments/1858923/3054344/residual_calculation_0607.pdf
-    const float positionError2 = std::pow(positionError(), 2);
+    const float positionError2 = std::pow(hitPositionError, 2);
     const ProxyMTDTopology& topoproxy = static_cast<const ProxyMTDTopology&>(det_->topology());
     const RectangularMTDTopology& topo = static_cast<const RectangularMTDTopology&>(topoproxy.specificTopology());
     MeasurementPoint mp = topo.measurementPosition(lp_);

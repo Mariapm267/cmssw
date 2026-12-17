@@ -45,6 +45,8 @@ namespace ALPAKA_ACCELERATOR_NAMESPACE::etlrechit {
       desc.add<double>("timeCorr_p1");
       desc.add<double>("timeCorr_p2");
       desc.add<double>("timeCorr_p3");
+      // energy = tot * calibrationConstant, it is used in the clustering.
+      desc.add<double>("calibrationConstant");
       descriptions.addWithDefaultLabel(desc);
     }
 
